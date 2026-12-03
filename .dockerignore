@@ -1,0 +1,17 @@
+# keep secrets, certificates and clutter out of the API image
+node_modules
+.git
+.github
+.env
+.env.*
+ssl
+frontend
+POE SCREENSHOTS
+postman
+tests
+docs
+*.md
+test-role3.sh
+Dockerfile
+docker-compose.yml
+.dockerignore

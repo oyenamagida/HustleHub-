@@ -1,0 +1,3339 @@
+{
+  "info": {
+    "name": "HustleHub+ Part 2 - Secure Stack",
+    "description": "API tests for HustleHub+ Part 2. Covers Part 1's auth tests plus the new gigs, bookings, transactions and income tests. Built from docs/ROLE2-API.md and tests/role2.test.js so every request matches what the API actually does.\n\nSETUP\n1. Start the API (npm start) and make sure MongoDB is running.\n2. In Postman go to Settings > General and turn OFF 'SSL certificate verification' (we're using a self-signed local cert).\n3. Run the whole collection top to bottom with the Collection Runner. The folder order matters, later requests need ids and tokens saved by earlier ones.\n4. Want a clean Newman run for your submission evidence? Reset MongoDB first. Running it twice on the same database without resetting can leave old data behind, like a gig from last time, and that can make a couple of the 'sees none yet' checks fail. That's just old data, not a bug in the collection.\n5. The [ADMIN] requests log in as a test admin. Create it once after resetting the database: node scripts/createAdmin.js \"Test Admin\" admin.test@example.com \"AdminStr0ng!Pass1\" (the CI workflow does this for you).\n\nRate limiting and security header checks for Role 3 (the booking rate limiter and CSP headers) are included in the Security Checks folder in this same collection.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://localhost:5000",
+      "type": "string"
+    },
+    {
+      "key": "authToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "testEmail",
+      "value": "gregory.test@example.com",
+      "type": "string"
+    },
+    {
+      "key": "testPassword",
+      "value": "Str0ng!Pass",
+      "type": "string"
+    },
+    {
+      "key": "freelancerAEmail",
+      "value": "freda.role3@example.com",
+      "type": "string"
+    },
+    {
+      "key": "freelancerAPassword",
+      "value": "Str0ng!PassA",
+      "type": "string"
+    },
+    {
+      "key": "freelancerBEmail",
+      "value": "fred.role3@example.com",
+      "type": "string"
+    },
+    {
+      "key": "freelancerBPassword",
+      "value": "Str0ng!PassB",
+      "type": "string"
+    },
+    {
+      "key": "clientAEmail",
+      "value": "clara.role3@example.com",
+      "type": "string"
+    },
+    {
+      "key": "clientAPassword",
+      "value": "Str0ng!PassC",
+      "type": "string"
+    },
+    {
+      "key": "clientBEmail",
+      "value": "cleo.role3@example.com",
+      "type": "string"
+    },
+    {
+      "key": "clientBPassword",
+      "value": "Str0ng!PassD",
+      "type": "string"
+    },
+    {
+      "key": "freelancerAToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "freelancerBToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "clientAToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "clientBToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "adminToken",
+      "value": "",
+      "type": "string",
+      "description": "Set automatically by '[ADMIN] Login Admin (setup)'."
+    },
+    {
+      "key": "gigId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "gigModerationId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "bookingId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "lockoutEmail",
+      "value": "lockout.part3@example.com",
+      "type": "string"
+    },
+    {
+      "key": "lockoutPassword",
+      "value": "Str0ng!PassLock1",
+      "type": "string"
+    },
+    {
+      "key": "revokeEmail",
+      "value": "revoke.part3@example.com",
+      "type": "string"
+    },
+    {
+      "key": "revokePassword",
+      "value": "Str0ng!PassRevoke1",
+      "type": "string"
+    },
+    {
+      "key": "revokeToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "adminEmail",
+      "value": "admin.test@example.com",
+      "type": "string"
+    },
+    {
+      "key": "adminPassword",
+      "value": "AdminStr0ng!Pass1",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Part 1 - Auth (Secure Foundations)",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ""
+              ]
+            },
+            "description": "Confirms the API is running and reachable over HTTPS."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Served over HTTPS', () => pm.expect(pm.request.url.protocol).to.eql('https'));",
+                  "pm.test('Stack not advertised (no X-Powered-By)', () => pm.expect(pm.response.headers.has('X-Powered-By')).to.be.false);",
+                  "pm.test('HSTS header present', () => pm.expect(pm.response.headers.has('Strict-Transport-Security')).to.be.true);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register - Success",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Gregory Test\",\n  \"email\": \"{{testEmail}}\",\n  \"password\": \"{{testPassword}}\",\n  \"role\": \"freelancer\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Registers a valid new user. Expect 201 Created."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test('Returns success flag', () => pm.expect(body.success).to.be.true);",
+                  "pm.test('Password hash NEVER returned', () => {",
+                  "  const raw = JSON.stringify(body);",
+                  "  pm.expect(raw).to.not.include('passwordHash');",
+                  "  pm.expect(raw).to.not.include(pm.collectionVariables.get('testPassword'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register - Invalid (weak password)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Weak User\",\n  \"email\": \"weak@example.com\",\n  \"password\": \"password\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Password fails the complexity whitelist. Expect 400 with a field-level error."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Password field flagged', () => {",
+                  "  const errs = pm.response.json().errors || [];",
+                  "  pm.expect(errs.some(e => e.field === 'password')).to.be.true;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register - Invalid (XSS name + admin escalation)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"<script>alert('xss')</script>\",\n  \"email\": \"attacker@example.com\",\n  \"password\": \"Str0ng!Pass\",\n  \"role\": \"admin\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Two attacks in one request: a script payload in the name field, and an attempt to self-assign the admin role. Both must be rejected. Expect 400."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "const errs = pm.response.json().errors || [];",
+                  "pm.test('Script payload rejected', () => pm.expect(errs.some(e => e.field === 'name')).to.be.true);",
+                  "pm.test('Admin escalation rejected', () => pm.expect(errs.some(e => e.field === 'role')).to.be.true);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register - Invalid (duplicate email)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Copy Cat\",\n  \"email\": \"{{testEmail}}\",\n  \"password\": \"Str0ng!Pass\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Run AFTER 'Register - Success'. Expect 409 Conflict."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 409', () => pm.response.to.have.status(409));",
+                  "pm.test('No stack trace leaked', () => {",
+                  "  const raw = JSON.stringify(pm.response.json());",
+                  "  pm.expect(raw).to.not.include('at ');",
+                  "  pm.expect(raw).to.not.include('node_modules');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login - Success",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{testEmail}}\",\n  \"password\": \"{{testPassword}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Authenticates and returns a signed JWT. The test script saves the token to {{authToken}}."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('JWT returned', () => pm.expect(body.token).to.be.a('string').and.not.empty);",
+                  "pm.test('Token has three JWT segments', () => pm.expect(body.token.split('.')).to.have.lengthOf(3));",
+                  "pm.test('Token payload carries no password', () => {",
+                  "  const payload = JSON.parse(atob(body.token.split('.')[1]));",
+                  "  pm.expect(payload).to.not.have.property('password');",
+                  "  pm.expect(payload).to.not.have.property('passwordHash');",
+                  "  pm.expect(payload).to.have.property('exp');",
+                  "});",
+                  "if (body.token) { pm.collectionVariables.set('authToken', body.token); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login - Invalid (wrong password)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{testEmail}}\",\n  \"password\": \"Wr0ng!Password\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Correct email, wrong password. Expect 401 with a deliberately vague message."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401', () => pm.response.to.have.status(401));",
+                  "pm.test('Message is vague (no enumeration)', () => {",
+                  "  pm.expect(pm.response.json().message).to.eql('Invalid email or password.');",
+                  "});",
+                  "pm.test('No token issued', () => pm.expect(pm.response.json().token).to.be.undefined);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login - Invalid (unknown email)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"nobody@example.com\",\n  \"password\": \"Str0ng!Pass\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Unregistered email. The response must be byte-identical to the wrong-password case so an attacker cannot tell which emails exist."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401', () => pm.response.to.have.status(401));",
+                  "pm.test('Message identical to wrong-password case', () => {",
+                  "  pm.expect(pm.response.json().message).to.eql('Invalid email or password.');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login - Invalid (missing fields)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Empty body. Expect 400 from the validation layer."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Both fields flagged', () => {",
+                  "  const errs = pm.response.json().errors || [];",
+                  "  pm.expect(errs.length).to.be.at.least(2);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Protected Route - With Valid Token",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "me"
+              ]
+            },
+            "description": "Run AFTER 'Login - Success'. Demonstrates JWT protecting a route beyond login. Expect 200."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns the authenticated user', () => {",
+                  "  pm.expect(pm.response.json().data.email).to.eql(pm.collectionVariables.get('testEmail'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Protected Route - No Token",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "me"
+              ]
+            },
+            "description": "No Authorization header. Expect 401."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401', () => pm.response.to.have.status(401));",
+                  "pm.test('No user data leaked', () => pm.expect(pm.response.json().data).to.be.undefined);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Protected Route - Tampered Token",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6OTk5LCJyb2xlIjoiYWRtaW4iLCJpYXQiOjE3MDAwMDAwMDB9.thisSignatureIsCompletelyInvalid"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "me"
+              ]
+            },
+            "description": "A hand-crafted token claiming id 999 and the admin role, with an invalid signature. Signature verification must reject it. Expect 401."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401', () => pm.response.to.have.status(401));",
+                  "pm.test('Forged admin claim rejected', () => {",
+                  "  pm.expect(pm.response.json().success).to.be.false;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Error Handling - Malformed JSON",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\": "
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Broken JSON body. Expect a controlled 400 with no parser internals or stack trace."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('No internals leaked', () => {",
+                  "  const raw = JSON.stringify(pm.response.json());",
+                  "  pm.expect(raw).to.not.include('node_modules');",
+                  "  pm.expect(raw).to.not.include('body-parser');",
+                  "  pm.expect(raw).to.not.include('SyntaxError');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Error Handling - Unknown Route",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/does-not-exist",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "does-not-exist"
+              ]
+            },
+            "description": "Expect a controlled 404 in the same JSON shape as every other error."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));",
+                  "pm.test('Consistent error shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.be.false;",
+                  "  pm.expect(body.message).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Part 2 - Setup (Register & Login Test Users)",
+      "item": [
+        {
+          "name": "Register Freelancer A",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Creates the Freelancer A test account. If this collection has already been run against this database before, the user already exists and this returns 409 instead of 201, that's expected, the Login step right after this still works either way.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Freelancer A\",\n  \"email\": \"{{freelancerAEmail}}\",\n  \"password\": \"{{freelancerAPassword}}\",\n  \"role\": \"freelancer\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('User ready (created now, or already existed from a previous run)', () => {",
+                  "  pm.expect([201, 409]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login Freelancer A",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Logs in as Freelancer A and saves the JWT to {{freelancerAToken}} for every request below that needs it.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{freelancerAEmail}}\",\n  \"password\": \"{{freelancerAPassword}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('JWT returned', () => pm.expect(body.token).to.be.a('string').and.not.empty);",
+                  "if (body.token) { pm.collectionVariables.set('freelancerAToken', body.token); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register Freelancer B",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Creates the Freelancer B test account. If this collection has already been run against this database before, the user already exists and this returns 409 instead of 201, that's expected, the Login step right after this still works either way.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Freelancer B\",\n  \"email\": \"{{freelancerBEmail}}\",\n  \"password\": \"{{freelancerBPassword}}\",\n  \"role\": \"freelancer\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('User ready (created now, or already existed from a previous run)', () => {",
+                  "  pm.expect([201, 409]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login Freelancer B",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Logs in as Freelancer B and saves the JWT to {{freelancerBToken}} for every request below that needs it.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{freelancerBEmail}}\",\n  \"password\": \"{{freelancerBPassword}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('JWT returned', () => pm.expect(body.token).to.be.a('string').and.not.empty);",
+                  "if (body.token) { pm.collectionVariables.set('freelancerBToken', body.token); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register Client A",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Creates the Client A test account. If this collection has already been run against this database before, the user already exists and this returns 409 instead of 201, that's expected, the Login step right after this still works either way.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Client A\",\n  \"email\": \"{{clientAEmail}}\",\n  \"password\": \"{{clientAPassword}}\",\n  \"role\": \"client\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('User ready (created now, or already existed from a previous run)', () => {",
+                  "  pm.expect([201, 409]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login Client A",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Logs in as Client A and saves the JWT to {{clientAToken}} for every request below that needs it.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{clientAEmail}}\",\n  \"password\": \"{{clientAPassword}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('JWT returned', () => pm.expect(body.token).to.be.a('string').and.not.empty);",
+                  "if (body.token) { pm.collectionVariables.set('clientAToken', body.token); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register Client B",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Creates the Client B test account. If this collection has already been run against this database before, the user already exists and this returns 409 instead of 201, that's expected, the Login step right after this still works either way.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Client B\",\n  \"email\": \"{{clientBEmail}}\",\n  \"password\": \"{{clientBPassword}}\",\n  \"role\": \"client\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('User ready (created now, or already existed from a previous run)', () => {",
+                  "  pm.expect([201, 409]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login Client B",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Logs in as Client B and saves the JWT to {{clientBToken}} for every request below that needs it.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{clientBEmail}}\",\n  \"password\": \"{{clientBPassword}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('JWT returned', () => pm.expect(body.token).to.be.a('string').and.not.empty);",
+                  "if (body.token) { pm.collectionVariables.set('clientBToken', body.token); }"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Part 2 - Gigs",
+      "item": [
+        {
+          "name": "Get Categories",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{freelancerAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs/categories",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs",
+                "categories"
+              ]
+            },
+            "description": "Any logged-in user can list the allowed gig categories (used to build the frontend dropdown)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Includes development category', () => pm.expect(pm.response.json().data).to.include('development'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Gig - Success (Freelancer A)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{freelancerAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs"
+              ]
+            },
+            "description": "Freelancer A creates a gig. Saves the new id to {{gigId}} for every gig/booking request below.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Responsive Business Website\",\n  \"description\": \"A mobile-friendly website of up to five pages, including a contact form.\",\n  \"price\": 4500,\n  \"category\": \"development\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test('Returns success flag', () => pm.expect(body.success).to.be.true);",
+                  "pm.test('Price matches what was sent', () => pm.expect(body.data.price).to.eql(4500));",
+                  "pm.test('Owner is a non-empty string (taken from the token)', () => pm.expect(body.data.freelancerId).to.be.a('string').and.not.empty);",
+                  "if (body.data && body.data._id) { pm.collectionVariables.set('gigId', body.data._id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Gig - Invalid (Client tries)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clientAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs"
+              ]
+            },
+            "description": "Role check runs before validation, a client is blocked regardless of a valid body. Expect 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Responsive Business Website\",\n  \"description\": \"A mobile-friendly website of up to five pages, including a contact form.\",\n  \"price\": 4500,\n  \"category\": \"development\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Gig - Invalid (price as string)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{freelancerAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs"
+              ]
+            },
+            "description": "Price must be a real JSON number, not a numeric string. Expect 400 on the price field.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Responsive Business Website\",\n  \"description\": \"A mobile-friendly website of up to five pages, including a contact form.\",\n  \"price\": \"500\",\n  \"category\": \"development\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "const errs = pm.response.json().errors || [];",
+                  "pm.test('Price field flagged', () => pm.expect(errs.some(e => e.field === 'price')).to.be.true);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Gig - Invalid (NoSQL operator in title)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{freelancerAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs"
+              ]
+            },
+            "description": "An operator object instead of a plain string. The type check on title rejects it before it could ever reach a database query. Expect 400.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": {\n    \"$ne\": 1\n  },\n  \"description\": \"A mobile-friendly website of up to five pages, including a contact form.\",\n  \"price\": 4500,\n  \"category\": \"development\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "const errs = pm.response.json().errors || [];",
+                  "pm.test('Title field flagged', () => pm.expect(errs.some(e => e.field === 'title')).to.be.true);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Gig - Invalid (script tag in description)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{freelancerAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs"
+              ]
+            },
+            "description": "Angle brackets are rejected outright in free-text fields (allow-list, not a blocklist). Expect 400.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Responsive Business Website\",\n  \"description\": \"<script>alert(1)</script> hello\",\n  \"price\": 4500,\n  \"category\": \"development\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "const errs = pm.response.json().errors || [];",
+                  "pm.test('Description field flagged', () => pm.expect(errs.some(e => e.field === 'description')).to.be.true);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Gig - Invalid (unknown category)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{freelancerAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs"
+              ]
+            },
+            "description": "Category must be one of the fixed allow-list values. Expect 400.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Responsive Business Website\",\n  \"description\": \"A mobile-friendly website of up to five pages, including a contact form.\",\n  \"price\": 4500,\n  \"category\": \"hacking\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "const errs = pm.response.json().errors || [];",
+                  "pm.test('Category field flagged', () => pm.expect(errs.some(e => e.field === 'category')).to.be.true);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Gigs - Success (Client A browses)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clientAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs"
+              ]
+            },
+            "description": "Any logged-in user can browse active gigs. Expect 200 with at least the gig created above."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns an array with at least one gig', () => pm.expect(pm.response.json().data.length).to.be.at.least(1));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Gigs - Invalid (page=abc)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clientAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs?page=abc",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "abc"
+                }
+              ]
+            },
+            "description": "The page query parameter must be a whole number. Expect 400."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Gigs - Operator-style query handled safely",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clientAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs?category[$ne]=x",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs"
+              ],
+              "query": [
+                {
+                  "key": "category[$ne]",
+                  "value": "x"
+                }
+              ]
+            },
+            "description": "Express's 'simple' query parser treats this whole thing as one literal key, not a nested operator object, so it's just ignored rather than reaching Mongoose as {$ne: 'x'}. Expect a normal 200, not a crash or a 500."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 (handled safely, not crashed)', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get My Gigs (Freelancer A)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{freelancerAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs/mine",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs",
+                "mine"
+              ]
+            },
+            "description": "Freelancer-only. Returns only the caller's own gigs, including inactive ones."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('At least the one gig created above', () => pm.expect(pm.response.json().data.length).to.be.at.least(1));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get My Gigs (Freelancer B sees none yet)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{freelancerBToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs/mine",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs",
+                "mine"
+              ]
+            },
+            "description": "Freelancer B hasn't created anything yet at this point in the run. Expect an empty list, never Freelancer A's gigs."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Empty list', () => pm.expect(pm.response.json().data.length).to.eql(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Gig By Id - Success",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clientAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs/{{gigId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs",
+                "{{gigId}}"
+              ]
+            },
+            "description": "Fetches the single gig by id."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Gig By Id - Invalid id format",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clientAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs/not-an-id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs",
+                "not-an-id"
+              ]
+            },
+            "description": "A malformed id is rejected by the validator with a clean 400, never a raw database cast error."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update Gig - Owner Success (Freelancer A)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{freelancerAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs/{{gigId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs",
+                "{{gigId}}"
+              ]
+            },
+            "description": "The owner updates just the price, only the fields sent are changed. Expect 200 with the new price.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"price\": 4750\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Price updated', () => pm.expect(pm.response.json().data.price).to.eql(4750));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update Gig - Mass Assignment Attempt",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{freelancerAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs/{{gigId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs",
+                "{{gigId}}"
+              ]
+            },
+            "description": "Tries to overwrite the owner via the request body. The controller only ever copies a whitelist of fields, freelancerId isn't one of them, so the real owner must survive untouched even though the request itself succeeds (the title change is legitimate).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"freelancerId\": \"000000000000000000000000\",\n  \"title\": \"Responsive Business Website (Updated)\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Owner was NOT overwritten by the request body', () => {",
+                  "  pm.expect(body.data.freelancerId).to.not.eql('000000000000000000000000');",
+                  "});",
+                  "pm.test('Title did update (it is a real allowed field)', () => {",
+                  "  pm.expect(body.data.title).to.eql('Responsive Business Website (Updated)');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update Gig - Forbidden (Freelancer B, not the owner)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{freelancerBToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs/{{gigId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs",
+                "{{gigId}}"
+              ]
+            },
+            "description": "A different freelancer tries to change Freelancer A's gig. Expect 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"price\": 1\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update Gig - Forbidden (Client, wrong role entirely)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clientAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs/{{gigId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs",
+                "{{gigId}}"
+              ]
+            },
+            "description": "Clients can't update gigs at all, the role check blocks this before ownership is even looked at. Expect 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"price\": 1\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete Gig - Forbidden (Freelancer B, not the owner)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{freelancerBToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs/{{gigId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs",
+                "{{gigId}}"
+              ]
+            },
+            "description": "Expect 403. The gig must still exist afterwards, it gets used by the Bookings folder next."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete Gig - Forbidden (Client)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clientAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs/{{gigId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs",
+                "{{gigId}}"
+              ]
+            },
+            "description": "Clients can never delete gigs, regardless of ownership. Expect 403."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Part 2 - Bookings",
+      "item": [
+        {
+          "name": "Create Booking - Invalid gigId format",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clientAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "bookings"
+              ]
+            },
+            "description": "gigId must be a 24-character id. Expect 400.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gigId\": \"xyz\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Booking - Unknown gig",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clientAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "bookings"
+              ]
+            },
+            "description": "Correct id shape, but no gig with this id exists. Expect 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gigId\": \"aaaaaaaaaaaaaaaaaaaaaaaa\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Booking - Forbidden (Freelancer tries to book)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{freelancerAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "bookings"
+              ]
+            },
+            "description": "Only clients can book. Role check runs before anything else, expect 403 even with a nonsense gigId.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gigId\": \"aaaaaaaaaaaaaaaaaaaaaaaa\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Booking - Success (Client A books Freelancer A's gig)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clientAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "bookings"
+              ]
+            },
+            "description": "Simulated payment, creates a booking AND a transaction in one call. Price is taken from the gig on the server (4750, after the earlier price update), never from the client. Saves the booking id to {{bookingId}}.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gigId\": \"{{gigId}}\",\n  \"notes\": \"Please include a gallery page.\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "const { booking, transaction } = body.data;",
+                  "pm.test('Price comes from the gig, not the request', () => {",
+                  "  pm.expect(booking.priceAtBooking).to.eql(4750);",
+                  "  pm.expect(transaction.amount).to.eql(4750);",
+                  "});",
+                  "pm.test('Simulated payment reference looks right', () => {",
+                  "  pm.expect(transaction.reference).to.match(/^SIM-[0-9A-F]+$/);",
+                  "});",
+                  "if (booking && booking._id) { pm.collectionVariables.set('bookingId', booking._id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Booking - Notes with markup rejected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clientBToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "bookings"
+              ]
+            },
+            "description": "Free-text notes reject angle brackets the same way gig fields do. Expect 400.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gigId\": \"{{gigId}}\",\n  \"notes\": \"<img src=x>\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Booking - Second booking (Client B)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clientBToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "bookings"
+              ]
+            },
+            "description": "A second, independent booking on the same gig, used below to check that bookings/transactions are correctly scoped per user and that income adds both of them up.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gigId\": \"{{gigId}}\",\n  \"notes\": \"Rush job please\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Booking By Id - Success (Client A, involved)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clientAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/bookings/{{bookingId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "bookings",
+                "{{bookingId}}"
+              ]
+            },
+            "description": "The client who made the booking can view it. Expect 200."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Booking By Id - Success (Freelancer A, involved)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{freelancerAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/bookings/{{bookingId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "bookings",
+                "{{bookingId}}"
+              ]
+            },
+            "description": "The freelancer whose gig was booked can view it too. Expect 200."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Booking By Id - Not Found (unrelated Client B)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clientBToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/bookings/{{bookingId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "bookings",
+                "{{bookingId}}"
+              ]
+            },
+            "description": "Client B is not part of this specific booking (they have their own, separate one). Expect 404, not 403, so the response doesn't even confirm this booking id exists."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404 (not 403, existence is not confirmed)', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Booking By Id - Not Found (unrelated Freelancer B)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{freelancerBToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/bookings/{{bookingId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "bookings",
+                "{{bookingId}}"
+              ]
+            },
+            "description": "Freelancer B has no gigs involved in this booking at all. Expect 404."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get My Bookings (Client A)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clientAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/bookings/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "bookings",
+                "me"
+              ]
+            },
+            "description": "Scoped to bookings Client A made. Expect exactly 1."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Exactly one booking', () => pm.expect(pm.response.json().data.length).to.eql(1));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get My Bookings (Freelancer A sees bookings on their gig)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{freelancerAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/bookings/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "bookings",
+                "me"
+              ]
+            },
+            "description": "Scoped to bookings made on Freelancer A's gigs, both Client A's and Client B's booking count here since they're both on the same gig. Expect exactly 2."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Exactly two bookings', () => pm.expect(pm.response.json().data.length).to.eql(2));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Part 2 - Transactions & Income",
+      "item": [
+        {
+          "name": "Get My Transactions (Client A)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clientAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/transactions/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "transactions",
+                "me"
+              ]
+            },
+            "description": "Payments Client A made. Expect exactly 1."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Exactly one transaction', () => pm.expect(pm.response.json().data.length).to.eql(1));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get My Transactions (Freelancer A)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{freelancerAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/transactions/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "transactions",
+                "me"
+              ]
+            },
+            "description": "Payments Freelancer A received, both bookings. Expect exactly 2."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Exactly two transactions', () => pm.expect(pm.response.json().data.length).to.eql(2));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get My Transactions (Freelancer B, none)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{freelancerBToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/transactions/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "transactions",
+                "me"
+              ]
+            },
+            "description": "Freelancer B has no gigs booked yet. Expect an empty list."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Empty list', () => pm.expect(pm.response.json().data.length).to.eql(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Income Summary - Forbidden (Client cannot view income)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clientAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/transactions/income",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "transactions",
+                "income"
+              ]
+            },
+            "description": "Income is freelancer-only. Expect 403."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Income Summary - Success (Freelancer A)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{freelancerAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/transactions/income",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "transactions",
+                "income"
+              ]
+            },
+            "description": "Total income is 4750 x 2 = 9500, from one gig, summed in whole cents so there's no float drift."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const income = pm.response.json().data;",
+                  "pm.test('Total income is 9500', () => pm.expect(income.totalIncome).to.eql(9500));",
+                  "pm.test('Two transactions counted', () => pm.expect(income.transactionCount).to.eql(2));",
+                  "pm.test('Grouped under one gig', () => pm.expect(income.byGig.length).to.eql(1));",
+                  "pm.test('At least one month bucket', () => pm.expect(income.byMonth.length).to.be.at.least(1));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Income Summary - Freelancer B sees zero",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{freelancerBToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/transactions/income",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "transactions",
+                "income"
+              ]
+            },
+            "description": "Freelancer B has earned nothing. Expect 0, never Freelancer A's figures."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Total income is 0', () => pm.expect(pm.response.json().data.totalIncome).to.eql(0));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Part 2 - Gig Deletion, Moderation & Admin",
+      "item": [
+        {
+          "name": "Delete Gig - Owner Success (Freelancer A)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{freelancerAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs/{{gigId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs",
+                "{{gigId}}"
+              ]
+            },
+            "description": "The owner deletes their own gig for real this time. Expect 200."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Gig By Id - Deleted gig is gone",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clientAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs/{{gigId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs",
+                "{{gigId}}"
+              ]
+            },
+            "description": "Confirms the delete actually took effect. Expect 404."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Income Summary After Deletion - history preserved",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{freelancerAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/transactions/income",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "transactions",
+                "income"
+              ]
+            },
+            "description": "Deleting the gig must NOT erase the bookings/transactions/income that already happened on it, the financial history has to survive. Still expect 9500."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Income history is unchanged', () => pm.expect(pm.response.json().data.totalIncome).to.eql(9500));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete Gig - Clients Cannot Delete (even a made-up id)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clientAToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs/aaaaaaaaaaaaaaaaaaaaaaaa",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs",
+                "aaaaaaaaaaaaaaaaaaaaaaaa"
+              ]
+            },
+            "description": "The role check blocks a client before the server even looks for a gig with this id. Expect 403."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[ADMIN] Login Admin (setup)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Logs in the test admin and saves the token as adminToken for the [ADMIN] requests below. If this fails with 401, the admin account has not been created yet, see this folder's description.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Admin login succeeded (if 401, run scripts/createAdmin.js first, see folder note)', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Logged-in user really is an admin', () => pm.expect(body.data && body.data.role).to.eql('admin'));",
+                  "if (body.token) { pm.collectionVariables.set('adminToken', body.token); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[ADMIN] Create Gig as Freelancer B (setup for moderation test)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{freelancerBToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs"
+              ]
+            },
+            "description": "A throwaway gig that the admin will delete next, to prove admin moderation works without needing to be the owner. Saves the id to {{gigModerationId}}.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Temporary Listing For Moderation Test\",\n  \"description\": \"This gig exists only so the admin moderation test below has something real to delete.\",\n  \"price\": 600,\n  \"category\": \"other\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "if (body.data && body.data._id) { pm.collectionVariables.set('gigModerationId', body.data._id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[ADMIN] Delete Any Gig (moderation)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/gigs/{{gigModerationId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "gigs",
+                "{{gigModerationId}}"
+              ]
+            },
+            "description": "Uses adminToken, saved by '[ADMIN] Login Admin (setup)' above."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 (admin can delete any gig)', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[ADMIN] View Any Booking",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/bookings/{{bookingId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "bookings",
+                "{{bookingId}}"
+              ]
+            },
+            "description": "Uses adminToken, saved by '[ADMIN] Login Admin (setup)' above."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 (admin can view any booking)', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "description": "The [ADMIN] requests use a test admin account. Nobody can register as admin through the API (that is deliberate, it is the privilege-escalation protection from Part 1), so the account is created straight in the database with the seed script, then logged in through POST /api/auth/login like any other user.\n\nLocally, after npm run db:reset, run once:\nnode scripts/createAdmin.js \"Test Admin\" admin.test@example.com \"AdminStr0ng!Pass1\"\n(use the values of the adminEmail and adminPassword collection variables). The CI workflow (.github/workflows/api-tests.yml) does this automatically. These credentials only exist in throwaway test databases, never use them for a real deployment."
+    },
+    {
+      "name": "Part 2 - Role 3 Security Checks (rate limiting + headers)",
+      "item": [
+        {
+          "name": "Security Headers - CSP is locked down",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": []
+            },
+            "description": "Checks the health check response carries the locked-down CSP (default-src 'none' and the rest), not Helmet's default. This is Role 3's own addition, on top of what Role 2 built."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('CSP header is present and locked down', () => {",
+                  "  const csp = pm.response.headers.get('Content-Security-Policy');",
+                  "  pm.expect(csp).to.be.a('string');",
+                  "  pm.expect(csp).to.include(\"default-src 'none'\");",
+                  "});",
+                  "pm.test('Express fingerprint hidden (no X-Powered-By)', () => {",
+                  "  pm.expect(pm.response.headers.has('X-Powered-By')).to.be.false;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Security Headers - Permissions-Policy and Referrer-Policy (Part 3)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": []
+            },
+            "description": "Part 3 addition on top of the Part 2 Helmet/CSP setup. Permissions-Policy blocks the browser from using device features (camera, microphone, location, payment) on this origin, and Referrer-Policy stops the full request URL leaking out via the Referer header when a browser navigates away."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Permissions-Policy header present and locked down', () => {",
+                  "  const pp = pm.response.headers.get('Permissions-Policy');",
+                  "  pm.expect(pp).to.be.a('string');",
+                  "  pm.expect(pp).to.include('geolocation=()');",
+                  "  pm.expect(pp).to.include('camera=()');",
+                  "  pm.expect(pp).to.include('microphone=()');",
+                  "});",
+                  "pm.test('Referrer-Policy is no-referrer', () => {",
+                  "  pm.expect(pm.response.headers.get('Referrer-Policy')).to.eql('no-referrer');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Token Revocation Setup - Register dedicated test user (Part 3)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "A dedicated account for the token revocation tests below, so logging it out doesn't affect the shared test accounts. Returns 409 instead of 201 if the collection has been run before, that's expected.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Revoke Test\",\n  \"email\": \"{{revokeEmail}}\",\n  \"password\": \"{{revokePassword}}\",\n  \"role\": \"client\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('User ready (created now, or already existed from a previous run)', () => {",
+                  "  pm.expect([201, 409]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Token Revocation - Login (Part 3)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Logs in the dedicated user and saves the token as revokeToken.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{revokeEmail}}\",\n  \"password\": \"{{revokePassword}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('JWT returned', () => pm.expect(body.token).to.be.a('string').and.not.empty);",
+                  "pm.test('Token carries a token version (tv) claim', () => {",
+                  "  const payload = JSON.parse(atob(body.token.split('.')[1]));",
+                  "  pm.expect(payload).to.have.property('tv');",
+                  "});",
+                  "if (body.token) { pm.collectionVariables.set('revokeToken', body.token); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Token Revocation - Token works before logout (Part 3)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{revokeToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "me"
+              ]
+            },
+            "description": "The freshly issued token is accepted on a protected route. Expect 200."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Token Revocation - Logout revokes the token (Part 3)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{revokeToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "logout"
+              ]
+            },
+            "description": "Logging out increases the user's tokenVersion on the server, which invalidates every token the user already has. Expect 200."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns success flag', () => pm.expect(pm.response.json().success).to.be.true);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Token Revocation - Same token rejected after logout (Part 3)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{revokeToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "me"
+              ]
+            },
+            "description": "The SAME token from before the logout. Its signature and expiry are still valid, but the server has revoked it. Expect 401."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401, the revoked token no longer works', () => pm.response.to.have.status(401));",
+                  "pm.test('Message explains the session has ended', () => {",
+                  "  pm.expect(pm.response.json().message).to.include('Session has ended');",
+                  "});",
+                  "pm.test('No user data leaked', () => pm.expect(pm.response.json()).to.not.have.property('data'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Account Lockout Setup - Register dedicated test user (Part 3)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "A dedicated account just for the lockout test below, so this doesn't lock out any of the shared test accounts other folders in this collection still rely on. If this collection has already been run before, the user already exists and this returns 409 instead of 201, that's expected.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Lockout Test\",\n  \"email\": \"{{lockoutEmail}}\",\n  \"password\": \"{{lockoutPassword}}\",\n  \"role\": \"client\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('User ready (created now, or already existed from a previous run)', () => {",
+                  "  pm.expect([201, 409]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Account Lockout - 5 wrong passwords locks the account (Part 3)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "This is wrong-password attempt 1 of 5 against the dedicated lockout test account. The test script fires 3 more wrong attempts, then a 5th that should flip the account to locked, then a 6th attempt using the CORRECT password, which must still be rejected (423) because the account is locked. Separate from the existing IP-based rate limiter, this tracks failed attempts per account.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{lockoutEmail}}\",\n  \"password\": \"DeliberatelyWrong!1\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Attempt 1: wrong password rejected, not locked yet', () => {",
+                  "  pm.expect(pm.response.code).to.eql(401);",
+                  "});",
+                  "",
+                  "const baseUrl = pm.collectionVariables.get('baseUrl');",
+                  "const email = pm.collectionVariables.get('lockoutEmail');",
+                  "const correctPassword = pm.collectionVariables.get('lockoutPassword');",
+                  "",
+                  "function fireWrong(remaining, done) {",
+                  "  if (remaining === 0) { done(); return; }",
+                  "  pm.sendRequest({",
+                  "    url: baseUrl + '/api/auth/login',",
+                  "    method: 'POST',",
+                  "    header: { 'Content-Type': 'application/json' },",
+                  "    body: { mode: 'raw', raw: JSON.stringify({ email, password: 'DeliberatelyWrong!1' }) }",
+                  "  }, (err, res) => { fireWrong(remaining - 1, done); });",
+                  "}",
+                  "",
+                  "// Attempts 2, 3 and 4 (the main request above was attempt 1)",
+                  "fireWrong(3, () => {",
+                  "  pm.sendRequest({",
+                  "    url: baseUrl + '/api/auth/login',",
+                  "    method: 'POST',",
+                  "    header: { 'Content-Type': 'application/json' },",
+                  "    body: { mode: 'raw', raw: JSON.stringify({ email, password: 'DeliberatelyWrong!1' }) }",
+                  "  }, (err, fifthRes) => {",
+                  "    pm.test('Attempt 5: triggers the lock', () => {",
+                  "      pm.expect(fifthRes.code).to.eql(401);",
+                  "    });",
+                  "",
+                  "    pm.sendRequest({",
+                  "      url: baseUrl + '/api/auth/login',",
+                  "      method: 'POST',",
+                  "      header: { 'Content-Type': 'application/json' },",
+                  "      body: { mode: 'raw', raw: JSON.stringify({ email, password: correctPassword }) }",
+                  "    }, (err, sixthRes) => {",
+                  "      pm.test('Attempt 6 (correct password) still rejected, account is locked (423)', () => {",
+                  "        pm.expect(sixthRes.code).to.eql(423);",
+                  "      });",
+                  "      pm.test('Lockout message explains why', () => {",
+                  "        pm.expect(sixthRes.json().message.toLowerCase()).to.include('locked');",
+                  "      });",
+                  "    });",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Booking Rate Limit - 21st request in a row is blocked",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clientBToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "bookings"
+              ]
+            },
+            "description": "This one request fires itself, then fires 20 more the same way using the same client, to prove the booking rate limiter (max 20 per 15 minutes) actually kicks in. The gigId is made up on purpose, none of these 21 calls create a real booking, we only care about the status codes. Uses up Client B's booking rate limit for the next 15 minutes, so this is placed last in the collection on purpose, nothing after it needs Client B to book anything else.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gigId\": \"aaaaaaaaaaaaaaaaaaaaaaaa\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('This first request went through (not rate-limited yet)', () => {",
+                  "  pm.expect(pm.response.code).to.not.eql(429);",
+                  "});",
+                  "",
+                  "const baseUrl = pm.collectionVariables.get('baseUrl');",
+                  "const token = pm.collectionVariables.get('clientBToken');",
+                  "",
+                  "function fireNext(remaining, done) {",
+                  "  if (remaining === 0) { done(); return; }",
+                  "  pm.sendRequest({",
+                  "    url: baseUrl + '/api/bookings',",
+                  "    method: 'POST',",
+                  "    header: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },",
+                  "    body: { mode: 'raw', raw: JSON.stringify({ gigId: 'a'.repeat(24) }) }",
+                  "  }, (err, res) => {",
+                  "    if (remaining === 1) {",
+                  "      pm.test('21st booking request in a row is rate-limited (429)', () => {",
+                  "        pm.expect(res.code).to.eql(429);",
+                  "      });",
+                  "    }",
+                  "    fireNext(remaining - 1, done);",
+                  "  });",
+                  "}",
+                  "",
+                  "fireNext(20, () => {});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

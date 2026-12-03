@@ -1,0 +1,17 @@
+node_modules/
+#we probably should'nt commit these
+.env
+.env.local
+
+#SSL certificate and private key. done locally with npm run cert
+ssl/
+
+# Winston's local log file (Part 3 logging)
+logs/
+
+# Docker settings with the real JWT secret (made from .env.docker.example)
+.env.docker
+
+# Made by the CI static analysis and smoke test steps
+reports/
+smoke-ca.pem

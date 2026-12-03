@@ -1,0 +1,36 @@
+{
+  "name": "hustlehub-backend",
+  "version": "1.0.0",
+  "description": "HustleHub+ secure backend (Part 2: Secure Stack)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js",
+    "cert": "bash scripts/generate-cert.sh",
+    "test": "node --test \"tests/**/*.test.js\"",
+    "db:reset": "node scripts/resetDb.js",
+    "test:api": "newman run postman/HustleHubPlus-Part2.postman_collection.json --insecure",
+    "lint": "eslint . --max-warnings 0"
+  },
+  "dependencies": {
+    "@logtail/node": "^0.6.1",
+    "@logtail/winston": "^0.6.1",
+    "bcryptjs": "^3.0.3",
+    "dotenv": "^17.4.2",
+    "express": "^4.19.2",
+    "express-rate-limit": "^8.7.0",
+    "express-validator": "^7.3.2",
+    "helmet": "^8.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "mongoose": "^8.24.5",
+    "winston": "^3.19.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.14.0",
+    "eslint-plugin-security": "^4.2.1",
+    "globals": "^17.14.0",
+    "newman": "^6.2.3",
+    "nodemon": "^3.1.0"
+  }
+}

@@ -1,0 +1,106 @@
+name: API Security Tests
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  newman:
+    runs-on: ubuntu-latest
+
+    services:
+      mongodb:
+        image: mongo:7
+        ports:
+          - 27017:27017
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies
+        # --ignore-scripts stops downloaded packages running their own install
+        # scripts (supply-chain protection). Nothing here needs them.
+        run: npm ci --ignore-scripts
+
+      - name: Create .env file
+        run: |
+          cat <<EOF > .env
+          NODE_ENV=test
+          PORT=5000
+          JWT_SECRET=ci-only-test-secret-please-change-1234567890
+          JWT_EXPIRES_IN=1h
+          JWT_ISSUER=hustlehub-plus-api
+          JWT_AUDIENCE=hustlehub-plus-client
+          BCRYPT_SALT_ROUNDS=12
+          MONGO_URI=mongodb://127.0.0.1:27017/hustlehub
+          SSL_KEY_PATH=ssl/key.pem
+          SSL_CERT_PATH=ssl/cert.pem
+          EOF
+
+      - name: Generate self-signed SSL certificate
+        run: npm run cert
+
+      - name: Reset database
+        run: npm run db:reset
+
+      # Admins can't self-register (privilege-escalation protection), so the
+      # [ADMIN] Postman tests need one created straight in the database.
+      # Throwaway account, it only exists in this run's temporary database.
+      - name: Create a test admin account
+        run: node scripts/createAdmin.js "Test Admin" admin.test@example.com 'AdminStr0ng!Pass1'
+
+      - name: Start the API server
+        run: |
+          node server.js > server.log 2>&1 &
+          echo $! > server.pid
+
+      - name: Wait for the server to respond
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sk https://localhost:5000/ > /dev/null; then
+              echo "Server is up."
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Server never came up. Log below:"
+          cat server.log
+          exit 1
+
+      - name: Run Part 1 - Auth tests
+        run: node_modules/.bin/newman run postman/HustleHubPlus-Part2.postman_collection.json --insecure --folder "Part 1 - Auth (Secure Foundations)"
+
+      - name: Restart the server (clear rate-limiter state)
+        run: |
+          kill "$(cat server.pid)" || true
+          sleep 2
+          node server.js > server.log 2>&1 &
+          echo $! > server.pid
+
+      - name: Wait for the server to respond again
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sk https://localhost:5000/ > /dev/null; then
+              echo "Server is back up."
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Server never came back up. Log below:"
+          cat server.log
+          exit 1
+
+      - name: Run Part 2 tests
+        run: node_modules/.bin/newman run postman/HustleHubPlus-Part2.postman_collection.json --insecure --folder "Part 2 - Setup (Register & Login Test Users)" --folder "Part 2 - Gigs" --folder "Part 2 - Bookings" --folder "Part 2 - Transactions & Income" --folder "Part 2 - Gig Deletion, Moderation & Admin" --folder "Part 2 - Role 3 Security Checks (rate limiting + headers)"
+
+      - name: Show server log if tests failed
+        if: failure()
+        run: cat server.log

@@ -1,0 +1,7 @@
+# a local .env (for example VITE_USE_MOCK=true) must never get into the build
+node_modules
+dist
+.env
+.env.*
+Dockerfile
+.dockerignore

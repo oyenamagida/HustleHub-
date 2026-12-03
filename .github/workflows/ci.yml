@@ -1,0 +1,198 @@
+# HustleHub+ CI/CD pipeline
+# Runs automatically on every push and pull request. Every step must succeed:
+# a failing test, lint error, high/critical vulnerability, failed build or
+# failed smoke test turns the whole run red.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch: # adds a "Run workflow" button on the Actions tab
+
+# Least privilege: the jobs only need to read the code
+permissions:
+  contents: read
+
+# A newer push to the same branch cancels the older, now outdated run
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "24" # the same Node.js version as the Docker images (node:24-alpine)
+
+jobs:
+  backend:
+    name: Backend - install, test, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Run the backend tests
+        run: npm test
+
+      - name: Build the API Docker image
+        run: docker build --target api --tag hustlehub-api:ci .
+
+  frontend:
+    name: Frontend - install, test, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Run the frontend tests
+        run: npm test
+
+      - name: Build the production bundle
+        run: npm run build
+
+      - name: Upload the built frontend
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          retention-days: 7
+
+  static-analysis:
+    name: Static analysis - ESLint and npm audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+
+      - name: Install backend dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Install frontend dependencies
+        run: npm ci --ignore-scripts
+        working-directory: frontend
+
+      # !cancelled() makes every check run even if an earlier one failed,
+      # so one run shows all the problems. The job still fails.
+      - name: ESLint (backend)
+        run: npm run lint
+
+      - name: ESLint (frontend)
+        if: ${{ !cancelled() }}
+        run: npm run lint
+        working-directory: frontend
+
+      - name: npm audit (backend production dependencies)
+        if: ${{ !cancelled() }}
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: npm audit (frontend, all dependencies)
+        if: ${{ !cancelled() }}
+        run: npm audit --audit-level=high
+        working-directory: frontend
+
+      - name: Save the reports and write the summary
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p reports
+          npm run lint -- --format json --output-file reports/eslint-backend.json || true
+          (cd frontend && npm run lint -- --format json --output-file ../reports/eslint-frontend.json) || true
+          npm audit --omit=dev --json > reports/npm-audit-backend-prod.json || true
+          npm audit --json > reports/npm-audit-backend-all.json || true
+          (cd frontend && npm audit --json > ../reports/npm-audit-frontend.json) || true
+          node .github/scripts/analysis-summary.js | tee reports/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: static-analysis-reports
+          path: reports/
+          retention-days: 30
+
+  docker-smoke-test:
+    name: Docker - build and smoke test the containers
+    #Only building containers from our code that passed every check above
+    needs: [backend, frontend, static-analysis]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      # A random secret made fresh for this run only. It is never printed or saved
+      - name: Create .env.docker
+        run: echo "JWT_SECRET=$(openssl rand -hex 48)" > .env.docker
+
+      # wait blocks until mongo, api and client report healthy, and fails
+      # if any of them don't within 3 minutes
+      - name: Build and start the stack
+        run: docker compose up --build --detach --wait --wait-timeout 300
+
+      - name: Show the containers
+        run: docker compose ps --all
+
+      - name: Copy the stack's certificate for the smoke test
+        run: docker compose cp api:/certs/cert.pem smoke-ca.pem
+
+      - name: Run the smoke test
+        run: node .github/scripts/smoke-test.js
+
+      #for role C, you can put the Newman security test stuff here, while the stack is running
+
+      - name: Show the container logs
+        if: ${{ failure() }}
+        run: |
+          docker compose ps --all
+          docker inspect --format '{{json .State.Health}}' hustlehub-plus-mongo-1 || true
+          docker compose logs --no-color
+
+      - name: Stop the stack
+        if: ${{ always() }}
+        run: docker compose down --volumes
+
